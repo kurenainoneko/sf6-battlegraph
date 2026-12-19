@@ -244,6 +244,10 @@ footer {
 .admin-menu summary::-webkit-details-marker {
   display: none;
 }
+.mr-history summary {
+  cursor: pointer;
+  line-height: 1.7;
+}
 .admin-menu[open] summary {
   color: var(--accent);
   border-color: #56642f;
@@ -2185,4 +2189,24 @@ strong.ui-value {
   .season-select select {
     width: 100%;
   }
+}
+
+.mr-history {
+  margin: 1rem 0;
+  overflow-wrap: anywhere;
+}
+.mr-history details {
+  padding: 0.75rem 0;
+  border-bottom: 1px solid currentColor;
+  overflow-x: auto;
+}
+.mr-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  align-items: center;
+}
+.mr-history table {
+  width: 100%;
+  min-width: 0;
 }

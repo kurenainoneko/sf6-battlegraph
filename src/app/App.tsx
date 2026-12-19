@@ -65,6 +65,7 @@ import { hasCollectionConsent, rememberCollectionConsent } from "./collectionCon
 import { isConnectorCompatible } from "./connectorVersions";
 import { DailyTrend } from "./DailyTrend";
 import { formatWinRate } from "./format";
+import { MrHistory } from "./MrHistory";
 import { CharacterShareCard, RecordBreakdownCard } from "./OverviewCards";
 import { ProfileHabitsPanel } from "./ProfileHabitsPanel";
 import { RatingChart } from "./RatingChart";
@@ -142,6 +143,7 @@ export function App() {
   const [storedManifest, setStoredManifest] = useState<StoredManifest | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
+  const [historyBusy, setHistoryBusy] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [seasons, setSeasons] = useState<Season[]>([]);
   const [seasonSelection, setSeasonSelection] = useState<SeasonSelection>("current");
@@ -332,7 +334,7 @@ export function App() {
         return;
       }
       const status = readCollectorStatusMessage(event.origin, event.data, window.location.origin);
-      if (status) {
+      if (status && collectorTimeoutRef.current !== null) {
         if (collectorTimeoutRef.current !== null) window.clearTimeout(collectorTimeoutRef.current);
         if (status.status === "started") {
           setError(null);
@@ -804,7 +806,7 @@ export function App() {
             <button
               className={`auth-button header-sync-button ${isCollecting || isSyncing ? "is-busy" : ""}`}
               type="button"
-              disabled={isCollecting || isSyncing || !connectorReady}
+              disabled={historyBusy || isCollecting || isSyncing || !connectorReady}
               title={!connectorReady ? t("connectorRequired") : undefined}
               onClick={requestCollection}
             >
@@ -839,14 +841,18 @@ export function App() {
                   </a>
                 )}
                 {adminAuth.state.status === "admin" && (
-                  <button type="button" disabled={isExporting} onClick={() => void exportBackup()}>
+                  <button
+                    type="button"
+                    disabled={historyBusy || isExporting}
+                    onClick={() => void exportBackup()}
+                  >
                     {isExporting ? t("backupExporting") : t("backupExport")}
                   </button>
                 )}
                 {adminAuth.state.status === "admin" && (
                   <button
                     type="button"
-                    disabled={isRestoring}
+                    disabled={historyBusy || isRestoring}
                     onClick={() => restoreInputRef.current?.click()}
                   >
                     {isRestoring ? t("restoreRunning") : t("restoreBackup")}
@@ -874,7 +880,7 @@ export function App() {
                   <button
                     type="button"
                     className="admin-menu-danger"
-                    disabled={isResetting || isRestoring || isExporting || isSyncing}
+                    disabled={historyBusy || isResetting || isRestoring || isExporting || isSyncing}
                     onClick={() => void resetData()}
                   >
                     {isResetting ? t("resetRunning") : t("resetData")}
@@ -970,7 +976,7 @@ export function App() {
                 <button
                   className="primary-button"
                   type="button"
-                  disabled={isSyncing}
+                  disabled={historyBusy || isSyncing}
                   onClick={() => void synchronize()}
                 >
                   {isSyncing ? t("syncing") : t("syncNow")}
@@ -1000,6 +1006,28 @@ export function App() {
             )}
           </div>
 
+          {firebaseRuntime.status === "ready" &&
+            archivedMatches &&
+            (deploymentConfig.visibility === "public" || adminAuth.state.status === "admin") && (
+              <MrHistory
+                key={storedManifest?.activeGeneration}
+                db={firebaseRuntime.services.db}
+                owner={INITIAL_USER_CODE}
+                current={storedManifest?.currentAct?.actId ?? 0}
+                matches={archivedMatches}
+                admin={adminAuth.state.status === "admin"}
+                ready={connectorReady && connectorVersion === __CONNECTOR_VERSION__}
+                busy={
+                  historyBusy ||
+                  isCollecting ||
+                  isSyncing ||
+                  isRestoring ||
+                  isResetting ||
+                  isExporting
+                }
+                setBusy={setHistoryBusy}
+              />
+            )}
           {imported && (
             <section className="statistics-section">
               <SeasonBar

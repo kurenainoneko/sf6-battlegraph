@@ -257,3 +257,7 @@ Bucklerプロフィールの`character_win_rates_by_rival_character`は使用キ
 - ローカルの認証セッション
 
 リポジトリには `.env.example`、Firestore Rules、indexes、セットアップ手順を含め、clone した利用者が自身の Firebase プロジェクトとユーザーコードを設定できるようにする。
+
+## 2026-12-19 相手MRの取得範囲
+
+本人提供のAct 13の通信と画面で、キンバリーの最高1532がmaster_rating_info、直近1514がleagueinfoに一致した。どちらもtargetSeasonId 13、peak false。後者のPOST先は /6/buckler/api/profile/play/act/leagueinfo。peak trueの意味、直近と終了時確定値の同一性、他人や古いActの対応範囲は未検証。is_played が true でもMRが0の例がある。未参加判定や終了時MRへの転記は行わない。最新の通常同期が観測したActに従い、取得種別ごとにキャッシュする。
