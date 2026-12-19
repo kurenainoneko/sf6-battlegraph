@@ -8,6 +8,7 @@ import {
   limit,
   orderBy,
   query,
+  where,
 } from "firebase/firestore/lite";
 import {
   type ProfileHabits,
@@ -80,15 +81,25 @@ async function readLeaders(db: Firestore, pagesPath: string): Promise<RankingLea
 /**
  * Loads the latest profile snapshots and the ranking leaders. `leadersSyncId` comes from the
  * manifest; without it, the leaders are looked up in the latest complete sync only.
+ * `beforeEpoch` limits the snapshots to syncs started before that moment; sync IDs begin
+ * with the start time in milliseconds, so they sort chronologically.
  */
 export async function loadProfileHabits(
   db: Firestore,
   userCode: number,
   leadersSyncId?: string,
+  beforeEpoch?: number,
 ): Promise<ProfileHabitsHistory> {
   const base = `players/${userCode}/snapshots`;
   const snapshots = await getDocs(
-    query(collection(db, base), orderBy(documentId(), "desc"), limit(10)),
+    beforeEpoch === undefined
+      ? query(collection(db, base), orderBy(documentId(), "desc"), limit(10))
+      : query(
+          collection(db, base),
+          where(documentId(), "<", String(beforeEpoch * 1000)),
+          orderBy(documentId(), "desc"),
+          limit(10),
+        ),
   );
   const result: ProfileHabits[] = [];
   let leaders: RankingLeaders | null = leadersSyncId

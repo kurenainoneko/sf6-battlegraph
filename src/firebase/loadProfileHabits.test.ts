@@ -13,6 +13,7 @@ vi.mock("firebase/firestore/lite", () => ({
   documentId: () => "id",
   orderBy: () => null,
   limit: () => null,
+  where: () => null,
   query: (path: string) => path,
   getDocs: async (path: string) => ({
     docs: path.endsWith("/parts")

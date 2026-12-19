@@ -1,3 +1,4 @@
+import { readSample } from "../buckler/mrHistory";
 import type { ArchiveDocument, FirestoreArchive } from "./exportArchive";
 import { canonicalJson, sha256Hex } from "./jsonIntegrity";
 
@@ -17,7 +18,10 @@ export function validateFirestoreArchive(value: unknown): FirestoreArchive {
   if (!value || typeof value !== "object")
     throw new ArchiveValidationError("Archive must be an object");
   const archive = value as Partial<FirestoreArchive>;
-  if (archive.format !== "sf6-battlegraph.firestore-archive" || archive.version !== 1)
+  if (
+    archive.format !== "sf6-battlegraph.firestore-archive" ||
+    (archive.version !== 1 && archive.version !== 2)
+  )
     throw new ArchiveValidationError("Unsupported archive format or version");
   if (!Number.isSafeInteger(archive.userCode) || !Array.isArray(archive.documents))
     throw new ArchiveValidationError("Archive metadata is invalid");
@@ -40,6 +44,13 @@ export function validateFirestoreArchive(value: unknown): FirestoreArchive {
       throw new ArchiveValidationError(
         `Archive path is outside the tracked player: ${document.path}`,
       );
+    if (document.path.split("/")[2] === "opponentMrActs") {
+      if (archive.version !== 2 || document.path.split("/").length !== 4)
+        throw new ArchiveValidationError("Invalid MR archive path");
+      const record = readSample(document.path.split("/")[3], document.data);
+      if (record.opponent === archive.userCode)
+        throw new ArchiveValidationError("Invalid opponent");
+    }
     documents.set(document.path, document);
   }
   if (archive.documentCount !== documents.size)

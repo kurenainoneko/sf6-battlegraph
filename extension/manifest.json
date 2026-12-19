@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SF6 Battlegraph Connector",
-  "version": "1.1.9",
+  "version": "1.1.10",
   "description": "Transfers your Buckler battle log directly to SF6 Battlegraph.",
   "icons": { "128": "icon128.png" },
   "permissions": ["storage"],

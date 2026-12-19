@@ -1,4 +1,5 @@
 import {
+  COLLECTOR_MESSAGE_TYPE,
   createCollectorAuthenticationRequiredMessage,
   createCollectorErrorMessage,
   createCollectorResultMessage,
@@ -10,6 +11,7 @@ import {
 import { collectBattleLogs } from "./collectBattleLogs";
 import { collectOpponentPeaks } from "./collectOpponentPeaks";
 import { collectRankingProfiles } from "./collectRankingProfiles";
+import { collectHistory, historyParam } from "./mrHistory";
 
 interface NextData {
   buildId?: string;
@@ -56,6 +58,20 @@ async function run() {
   const userCode = resolveUserCode(nextData);
   const locale = nextData.locale ?? "ja-jp";
 
+  const history = new URLSearchParams(window.location.hash.slice(1)).get(historyParam);
+  if (history !== null) {
+    const result = await collectHistory(
+      JSON.parse(history),
+      userCode,
+      locale,
+      window.fetch.bind(window),
+    );
+    window.postMessage(
+      { type: COLLECTOR_MESSAGE_TYPE, version: 1, history: result },
+      window.location.origin,
+    );
+    return;
+  }
   console.info("[SF6 Battlegraph] Collection started", { userCode, locale });
   const bundle = await collectBattleLogs({
     buildId: nextData.buildId,

@@ -24,6 +24,26 @@ export const translations = {
     restoreProgress: "バックアップを復元中: {completed} / {total}",
     restoreComplete: "バックアップから{count}ドキュメントを復元しました",
     restoreFailed: "バックアップの復元に失敗しました",
+    resetData: "保存データをリセット",
+    resetRunning: "リセット中…",
+    resetPrompt:
+      "ユーザーコード{userCode}の保存データ（試合・raw・集計用データ・同期記録）をFirestoreからすべて削除します。削除前に全データのバックアップを自動でダウンロードします。元に戻すには、そのバックアップを復元してください。\n\n続行するにはユーザーコードを入力してください。",
+    resetCodeMismatch: "ユーザーコードが一致しないため、リセットを中止しました",
+    resetProgress: "保存データを削除中: {completed} / {total}",
+    resetComplete: "保存データ{count}ドキュメントを削除しました",
+    resetFailed: "保存データのリセットに失敗しました",
+    seasonScope: "選択シーズン",
+    seasonCreate: "新しいシーズンを作成",
+    seasonDelete: "「{name}」の区切りを削除",
+    seasonLoadFailed: "シーズンの読み込みに失敗しました",
+    seasonSaveFailed: "シーズンの保存に失敗しました",
+    seasonNamePrompt: "新しいシーズンの名前",
+    seasonStartPrompt:
+      "開始日時を日本時間で入力してください。直近の試合の日時（例：2026/12/19 8:04）をそのまま貼り付けられます。空欄なら今この時点から始めます。",
+    seasonNameMissing: "シーズン名が空のため、追加しませんでした",
+    seasonStartInvalid: "開始日時を読み取れなかったため、追加しませんでした",
+    seasonDeleteConfirm:
+      "「{name}」の区切りを削除しますか？試合は削除されず、この期間は直前のシーズンに含まれます。",
     syncTitle: "Firestoreへ永続化",
     syncDescription: "raw・試合・集計用データを安全に同期します",
     syncPreview:
@@ -173,6 +193,26 @@ export const translations = {
     restoreProgress: "Restoring backup: {completed} / {total}",
     restoreComplete: "Restored {count} documents from the backup",
     restoreFailed: "Failed to restore the backup",
+    resetData: "Reset stored data",
+    resetRunning: "Resetting…",
+    resetPrompt:
+      "This deletes every stored document for user code {userCode} (matches, raw responses, query data and sync records) from Firestore. A full backup downloads first; restore it to undo.\n\nType the user code to continue.",
+    resetCodeMismatch: "The user code did not match, so nothing was reset",
+    resetProgress: "Deleting stored data: {completed} / {total}",
+    resetComplete: "Deleted {count} stored documents",
+    resetFailed: "Failed to reset the stored data",
+    seasonScope: "Selected season",
+    seasonCreate: "Create a new season",
+    seasonDelete: 'Remove the "{name}" season',
+    seasonLoadFailed: "Failed to load seasons",
+    seasonSaveFailed: "Failed to save seasons",
+    seasonNamePrompt: "Name of the new season",
+    seasonStartPrompt:
+      "Enter the start in Japan time, e.g. 2026/12/19 8:04 as shown for recent matches. Leave it blank to start now.",
+    seasonNameMissing: "The season name was empty, so nothing was added",
+    seasonStartInvalid: "The start time could not be read, so nothing was added",
+    seasonDeleteConfirm:
+      'Remove the "{name}" boundary? No matches are deleted; its games join the previous season.',
     syncTitle: "Persist to Firestore",
     syncDescription: "Safely sync raw, match, and query data",
     syncPreview:

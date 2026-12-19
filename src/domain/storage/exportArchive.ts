@@ -10,7 +10,7 @@ export interface ArchiveReadPort {
 
 export interface FirestoreArchive {
   format: "sf6-battlegraph.firestore-archive";
-  version: 1;
+  version: 1 | 2;
   userCode: number;
   exportedAt: string;
   documentCount: number;
@@ -27,12 +27,14 @@ export async function exportFirestoreArchive(
     port.getDocument("settings/deployment"),
     port.getDocument(base),
     port.getDocument(`${base}/manifests/matches`),
+    port.getDocument(`${base}/settings/seasons`),
   ]);
-  const [matches, queryChunks, snapshots, syncs] = await Promise.all([
+  const [matches, queryChunks, snapshots, syncs, history] = await Promise.all([
     port.listDocuments(`${base}/matches`),
     port.listDocuments(`${base}/queryChunks`),
     port.listDocuments(`${base}/snapshots`),
     port.listDocuments(`${base}/syncs`),
+    port.listDocuments(`${base}/opponentMrActs`),
   ]);
   const pages = (
     await Promise.all(snapshots.map((snapshot) => port.listDocuments(`${snapshot.path}/pages`)))
@@ -52,10 +54,11 @@ export async function exportFirestoreArchive(
     ...pages,
     ...parts,
     ...syncs,
+    ...history,
   ].sort((left, right) => left.path.localeCompare(right.path));
   return {
     format: "sf6-battlegraph.firestore-archive",
-    version: 1,
+    version: history.length ? 2 : 1,
     userCode,
     exportedAt,
     documentCount: documents.length,

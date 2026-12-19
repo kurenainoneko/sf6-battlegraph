@@ -21,6 +21,7 @@ players/{userCode}/snapshots/{syncId}/pages/{pageId}
 players/{userCode}/queryChunks/{generation_chunkId}
 players/{userCode}/manifests/matches
 players/{userCode}/syncs/{syncId}
+players/{userCode}/settings/seasons
 ```
 
 ## Player
@@ -228,6 +229,25 @@ chunk は月単位を基本とし、以下のいずれかに達する前に分�
 
 `previousGeneration`は直前1世代のロールバック情報を保持する。`obsoleteChunkIds`には2世代以上前で削除対象となるchunkを記録し、削除完了後に空配列へ更新する。これにより整理処理が途中で失敗しても孤立chunkを追跡できる。
 
+## Seasons
+
+```json
+{
+  "seasons": [
+    {
+      "id": "1797670800-k3x9qa",
+      "name": "シーズン2",
+      "startsAtEpoch": 1797670800,
+      "createdAt": "2026-12-19T12:00:00.000Z"
+    }
+  ],
+  "schemaVersion": 1,
+  "updatedAt": "Timestamp"
+}
+```
+
+シーズンは保存済み履歴の区切りで、試合を削除せずに表示を分ける。各シーズンは`startsAtEpoch`以降、次のシーズンの開始より前の試合を含む。最初のシーズンより前の試合は「区切り前」として選べる。document全体はバックアップ・復元・保存データのリセットの対象に含める。未知のフィールドは読み込み時に保持し、保存時は`merge`で書く。
+
 ## Client-side aggregations
 
 初期版では次を JavaScript で計算する。
@@ -249,3 +269,7 @@ chunk は月単位を基本とし、以下のいずれかに達する前に分�
 # 同期時のキャラクター別LP・MR
 
 マニフェストの `currentRatings` は、`play.json` 取得時点のキャラクター別LP・MRと取得日時を保持する。試合直後の確定値ではない。取得できない同期では `null` にし、古い値を現在値として引き継がない。生レスポンス全体は同期スナップショットの `profile_play` に分割保存する。
+
+## 対戦相手のMR履歴
+
+`players/{userCode}/opponentMrActs/{opponent}_{act}_{metric}` は1相手・1Act・取得種別（peak / latest）ごとに、schema、opponent、act、metric、observedAct、fetchedAt（ISO）、raw（応答JSON文字列）、digest（メタデータとrawのSHA-256）を保持する。キャラ別の値はrawから読む。終了後の取得（observedAct > act）を優先し、古い復元で巻き戻さない。現在Actは24時間を目安に更新し、Act更新後に再取得する。失敗応答は保存しない。形式2のバックアップにこのコレクションを含め、形式1の復元では触れない。

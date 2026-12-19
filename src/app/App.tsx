@@ -25,12 +25,24 @@ import {
 import { completeOpponentRoster } from "../domain/statistics/completeOpponentRoster";
 import { dailyRatingChanges, streaks } from "../domain/statistics/matchPatterns";
 import { recentRankedMatchupPriorities } from "../domain/statistics/matchupPriorities";
+import {
+  addSeason,
+  isOpenEnded,
+  matchesInPeriod,
+  nextSeasonName,
+  parseTokyoDateTime,
+  removeSeason,
+  type Season,
+  type SeasonSelection,
+  selectedPeriod,
+} from "../domain/statistics/seasons";
 import { createSyncId } from "../domain/storage/createSyncId";
 import { executeSyncPlan, type SyncProgress } from "../domain/storage/executeSyncPlan";
-import { exportFirestoreArchive } from "../domain/storage/exportArchive";
+import { exportFirestoreArchive, type FirestoreArchive } from "../domain/storage/exportArchive";
 import { hydrateMatchSides } from "../domain/storage/hydrateMatchSides";
 import { loadStoredMatches, type StoredManifest } from "../domain/storage/loadStoredMatches";
 import { mergeStoredMatches, summarizeStoredMerge } from "../domain/storage/mergeStoredMatches";
+import { buildResetPlan, executeResetPlan } from "../domain/storage/resetPlayerData";
 import { buildRestorePlan, executeRestorePlan } from "../domain/storage/restoreArchive";
 import { getSyncFreshness, readLastSyncedAtEpoch } from "../domain/storage/syncFreshness";
 import { buildSyncPlan } from "../domain/storage/syncPlan";
@@ -39,7 +51,9 @@ import { deploymentConfig, firebaseRuntime } from "../firebase/client";
 import { createFirestoreArchivePort } from "../firebase/firestoreArchivePort";
 import { createFirestoreMatchSidePort } from "../firebase/firestoreMatchSidePort";
 import { createFirestoreReadPort } from "../firebase/firestoreReadPort";
+import { createFirestoreResetPort } from "../firebase/firestoreResetPort";
 import { createFirestoreRestorePort } from "../firebase/firestoreRestorePort";
+import { loadSeasons, saveSeasons } from "../firebase/firestoreSeasons";
 import { createFirestoreSyncPort } from "../firebase/firestoreSyncPort";
 import { useAdminAuth } from "../firebase/useAdminAuth";
 import { useI18n } from "../i18n/useI18n";
@@ -51,9 +65,11 @@ import { hasCollectionConsent, rememberCollectionConsent } from "./collectionCon
 import { isConnectorCompatible } from "./connectorVersions";
 import { DailyTrend } from "./DailyTrend";
 import { formatWinRate } from "./format";
+import { MrHistory } from "./MrHistory";
 import { CharacterShareCard, RecordBreakdownCard } from "./OverviewCards";
 import { ProfileHabitsPanel } from "./ProfileHabitsPanel";
 import { RatingChart } from "./RatingChart";
+import { SeasonBar } from "./SeasonBar";
 
 const INITIAL_USER_CODE = deploymentConfig.playerUserCode;
 
@@ -127,6 +143,11 @@ export function App() {
   const [storedManifest, setStoredManifest] = useState<StoredManifest | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
+  const [seasons, setSeasons] = useState<Season[]>([]);
+  const [seasonSelection, setSeasonSelection] = useState<SeasonSelection>("current");
+  const [isSavingSeason, setIsSavingSeason] = useState(false);
   const [restoreProgress, setRestoreProgress] = useState<string | null>(null);
   const [isCollecting, setIsCollecting] = useState(false);
   const [autoSyncPending, setAutoSyncPending] = useState(false);
@@ -145,11 +166,35 @@ export function App() {
   );
   const formatTimestamp = (timestamp?: number) =>
     timestamp === undefined ? "—" : dateTimeFormatter.format(new Date(timestamp * 1000));
+  const dateFormatter = useMemo(
+    () =>
+      new Intl.DateTimeFormat(locale === "ja" ? "ja-JP" : "en-US", {
+        dateStyle: "short",
+        timeZone: "Asia/Tokyo",
+      }),
+    [locale],
+  );
+  const formatDate = (epoch: number) => dateFormatter.format(new Date(epoch * 1000));
 
   const acts = useMemo(() => actPeriods(storedManifest?.currentAct), [storedManifest]);
+  const seasonPeriod = useMemo(
+    () => selectedPeriod(seasons, seasonSelection),
+    [seasonSelection, seasons],
+  );
+  const selectedSeason =
+    seasonSelection === "current"
+      ? seasons.at(-1)
+      : typeof seasonSelection === "object"
+        ? seasons.find((season) => season.id === seasonSelection.seasonId)
+        : undefined;
+  // Every panel reads this; sync and backups keep using the complete history.
+  const seasonMatches = useMemo(
+    () => matchesInPeriod(imported?.preview.matches ?? [], seasonPeriod),
+    [imported, seasonPeriod],
+  );
   const filteredMatches = useMemo(
     () =>
-      filterMatches(imported?.preview.matches ?? [], {
+      filterMatches(seasonMatches, {
         acts,
         fromDate: fromDate || undefined,
         toDate: toDate || undefined,
@@ -158,38 +203,35 @@ export function App() {
         mode: mode ? (mode as BucklerBundlePreview["matches"][number]["mode"]) : undefined,
         subjectCharacterId: subjectCharacterId ? Number(subjectCharacterId) : undefined,
       }),
-    [acts, actId, battleVersion, fromDate, imported, mode, subjectCharacterId, toDate],
+    [acts, actId, battleVersion, fromDate, mode, seasonMatches, subjectCharacterId, toDate],
   );
   const statistics = useMemo(() => aggregateMatches(filteredMatches), [filteredMatches]);
-  const allStatistics = useMemo(
-    () => aggregateMatches(imported?.preview.matches ?? []),
-    [imported],
-  );
+  const allStatistics = useMemo(() => aggregateMatches(seasonMatches), [seasonMatches]);
   const availableModes = useMemo(
     () =>
-      [...new Set((imported?.preview.matches ?? []).map((match) => match.mode))].filter(
+      [...new Set(seasonMatches.map((match) => match.mode))].filter(
         (value) => value !== "all" && value !== "unknown",
       ),
-    [imported],
+    [seasonMatches],
   );
   const availableActs = useMemo(
     () =>
       availableActsForEpochs(
-        (imported?.preview.matches ?? []).map((match) => match.playedAtEpoch),
+        seasonMatches.map((match) => match.playedAtEpoch),
         acts,
       ),
-    [acts, imported],
+    [acts, seasonMatches],
   );
   const availableBattleVersions = useMemo(
     () =>
       [
         ...new Set(
-          (imported?.preview.matches ?? []).flatMap((match) =>
+          seasonMatches.flatMap((match) =>
             match.battleVersion === undefined ? [] : [match.battleVersion],
           ),
         ),
       ].sort((left, right) => right - left),
-    [imported],
+    [seasonMatches],
   );
   const opponentRecords = useMemo(
     () =>
@@ -229,6 +271,25 @@ export function App() {
               ? t("notAdmin")
               : t("firebaseError");
   const connectorReady = isConnectorCompatible(connectorVersion, __CONNECTOR_VERSION__);
+
+  useEffect(() => {
+    if (
+      firebaseRuntime.status !== "ready" ||
+      (deploymentConfig.visibility !== "public" && adminAuth.state.status !== "admin")
+    )
+      return;
+    let active = true;
+    void loadSeasons(firebaseRuntime.services.db, INITIAL_USER_CODE)
+      .then((loaded) => {
+        if (active) setSeasons(loaded);
+      })
+      .catch((cause) => {
+        if (active) setError(cause instanceof Error ? cause.message : t("seasonLoadFailed"));
+      });
+    return () => {
+      active = false;
+    };
+  }, [adminAuth.state.status, t]);
 
   useEffect(() => {
     if (
@@ -273,7 +334,7 @@ export function App() {
         return;
       }
       const status = readCollectorStatusMessage(event.origin, event.data, window.location.origin);
-      if (status) {
+      if (status && collectorTimeoutRef.current !== null) {
         if (collectorTimeoutRef.current !== null) window.clearTimeout(collectorTimeoutRef.current);
         if (status.status === "started") {
           setError(null);
@@ -354,10 +415,10 @@ export function App() {
   }, [syncMessage, syncProgress?.phase]);
 
   useEffect(() => {
-    if (!restoreProgress || isRestoring) return;
+    if (!restoreProgress || isRestoring || isResetting) return;
     const timeout = window.setTimeout(() => setRestoreProgress(null), 6_000);
     return () => window.clearTimeout(timeout);
-  }, [isRestoring, restoreProgress]);
+  }, [isResetting, isRestoring, restoreProgress]);
 
   useEffect(() => {
     function closeAdminMenu(event: PointerEvent | KeyboardEvent) {
@@ -514,6 +575,116 @@ export function App() {
     }
   }
 
+  function downloadArchive(archive: FirestoreArchive) {
+    const blob = new Blob([JSON.stringify(archive)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `sf6-battlegraph-backup-${INITIAL_USER_CODE}-${archive.exportedAt.replace(/[:.]/g, "-")}.json`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+
+  async function resetData() {
+    if (firebaseRuntime.status !== "ready" || adminAuth.state.status !== "admin") return;
+    const answer = window.prompt(t("resetPrompt", { userCode: INITIAL_USER_CODE }));
+    if (answer === null) return;
+    setError(null);
+    setRestoreProgress(null);
+    if (answer.trim() !== String(INITIAL_USER_CODE)) {
+      setError(t("resetCodeMismatch"));
+      return;
+    }
+    setIsResetting(true);
+    try {
+      const db = firebaseRuntime.services.db;
+      const archive = await exportFirestoreArchive(
+        createFirestoreArchivePort(db),
+        INITIAL_USER_CODE,
+      );
+      const plan = buildResetPlan(archive);
+      // A complete store is backed up before anything is deleted. Without a manifest an
+      // earlier reset was interrupted after its own backup, so only leftovers remain.
+      if (plan.hasManifest) downloadArchive(validateFirestoreArchive(archive));
+      setRestoreProgress(t("resetProgress", { completed: 0, total: plan.deletePaths.length }));
+      await executeResetPlan(createFirestoreResetPort(db), plan, (completed, total) =>
+        setRestoreProgress(t("resetProgress", { completed, total })),
+      );
+      setArchivedMatches([]);
+      setStoredManifest(null);
+      setSeasons([]);
+      setSeasonSelection("current");
+      setImported(null);
+      setRestoreProgress(t("resetComplete", { count: plan.deletePaths.length }));
+    } catch (cause) {
+      setRestoreProgress(null);
+      setError(cause instanceof Error ? cause.message : t("resetFailed"));
+    } finally {
+      setIsResetting(false);
+    }
+  }
+
+  async function createSeason() {
+    if (firebaseRuntime.status !== "ready" || adminAuth.state.status !== "admin") return;
+    const name = window.prompt(
+      t("seasonNamePrompt"),
+      nextSeasonName(seasons, locale === "ja" ? "シーズン" : "Season "),
+    );
+    if (name === null) return;
+    const startText = window.prompt(t("seasonStartPrompt"), "");
+    if (startText === null) return;
+    const startsAtEpoch = startText.trim()
+      ? parseTokyoDateTime(startText)
+      : Math.floor(Date.now() / 1000);
+    setError(null);
+    if (!name.trim()) {
+      setError(t("seasonNameMissing"));
+      return;
+    }
+    if (startsAtEpoch === null) {
+      setError(t("seasonStartInvalid"));
+      return;
+    }
+    setIsSavingSeason(true);
+    try {
+      const season: Season = {
+        id: `${startsAtEpoch}-${Math.random().toString(36).slice(2, 8)}`,
+        name: name.trim(),
+        startsAtEpoch,
+        createdAt: new Date().toISOString(),
+      };
+      const next = addSeason(seasons, season);
+      await saveSeasons(firebaseRuntime.services.db, INITIAL_USER_CODE, next);
+      setSeasons(next);
+      setSeasonSelection({ seasonId: season.id });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("seasonSaveFailed"));
+    } finally {
+      setIsSavingSeason(false);
+    }
+  }
+
+  async function deleteSeason(season: Season) {
+    if (
+      firebaseRuntime.status !== "ready" ||
+      adminAuth.state.status !== "admin" ||
+      !window.confirm(t("seasonDeleteConfirm", { name: season.name }))
+    )
+      return;
+    setError(null);
+    setIsSavingSeason(true);
+    try {
+      const next = removeSeason(seasons, season.id);
+      await saveSeasons(firebaseRuntime.services.db, INITIAL_USER_CODE, next);
+      setSeasons(next);
+      setSeasonSelection("current");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("seasonSaveFailed"));
+    } finally {
+      setIsSavingSeason(false);
+    }
+  }
+
   async function exportBackup() {
     if (
       firebaseRuntime.status !== "ready" ||
@@ -530,13 +701,7 @@ export function App() {
           INITIAL_USER_CODE,
         ),
       );
-      const blob = new Blob([JSON.stringify(archive)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `sf6-battlegraph-backup-${INITIAL_USER_CODE}-${archive.exportedAt.replace(/[:.]/g, "-")}.json`;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      downloadArchive(archive);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("backupFailed"));
     } finally {
@@ -641,7 +806,7 @@ export function App() {
             <button
               className={`auth-button header-sync-button ${isCollecting || isSyncing ? "is-busy" : ""}`}
               type="button"
-              disabled={isCollecting || isSyncing || !connectorReady}
+              disabled={historyBusy || isCollecting || isSyncing || !connectorReady}
               title={!connectorReady ? t("connectorRequired") : undefined}
               onClick={requestCollection}
             >
@@ -676,17 +841,49 @@ export function App() {
                   </a>
                 )}
                 {adminAuth.state.status === "admin" && (
-                  <button type="button" disabled={isExporting} onClick={() => void exportBackup()}>
+                  <button
+                    type="button"
+                    disabled={historyBusy || isExporting}
+                    onClick={() => void exportBackup()}
+                  >
                     {isExporting ? t("backupExporting") : t("backupExport")}
                   </button>
                 )}
                 {adminAuth.state.status === "admin" && (
                   <button
                     type="button"
-                    disabled={isRestoring}
+                    disabled={historyBusy || isRestoring}
                     onClick={() => restoreInputRef.current?.click()}
                   >
                     {isRestoring ? t("restoreRunning") : t("restoreBackup")}
+                  </button>
+                )}
+                {adminAuth.state.status === "admin" && imported && (
+                  <button
+                    type="button"
+                    disabled={isSavingSeason}
+                    onClick={() => void createSeason()}
+                  >
+                    {t("seasonCreate")}
+                  </button>
+                )}
+                {adminAuth.state.status === "admin" && imported && selectedSeason && (
+                  <button
+                    type="button"
+                    disabled={isSavingSeason}
+                    onClick={() => void deleteSeason(selectedSeason)}
+                  >
+                    {t("seasonDelete", { name: selectedSeason.name })}
+                  </button>
+                )}
+                {adminAuth.state.status === "admin" && (
+                  <button
+                    type="button"
+                    className="admin-menu-danger"
+                    disabled={historyBusy || isResetting || isRestoring || isExporting || isSyncing}
+                    onClick={() => void resetData()}
+                  >
+                    {isResetting ? t("resetRunning") : t("resetData")}
                   </button>
                 )}
                 <button type="button" onClick={() => void adminAuth.signOut()}>
@@ -779,7 +976,7 @@ export function App() {
                 <button
                   className="primary-button"
                   type="button"
-                  disabled={isSyncing}
+                  disabled={historyBusy || isSyncing}
                   onClick={() => void synchronize()}
                 >
                   {isSyncing ? t("syncing") : t("syncNow")}
@@ -795,7 +992,10 @@ export function App() {
               </div>
             )}
             {restoreProgress && (
-              <div className={`message ${isRestoring ? "" : "success"}`} role="status">
+              <div
+                className={`message ${isRestoring || isResetting ? "" : "success"}`}
+                role="status"
+              >
                 {restoreProgress}
               </div>
             )}
@@ -806,8 +1006,37 @@ export function App() {
             )}
           </div>
 
+          {firebaseRuntime.status === "ready" &&
+            archivedMatches &&
+            (deploymentConfig.visibility === "public" || adminAuth.state.status === "admin") && (
+              <MrHistory
+                key={storedManifest?.activeGeneration}
+                db={firebaseRuntime.services.db}
+                owner={INITIAL_USER_CODE}
+                current={storedManifest?.currentAct?.actId ?? 0}
+                matches={archivedMatches}
+                admin={adminAuth.state.status === "admin"}
+                ready={connectorReady && connectorVersion === __CONNECTOR_VERSION__}
+                busy={
+                  historyBusy ||
+                  isCollecting ||
+                  isSyncing ||
+                  isRestoring ||
+                  isResetting ||
+                  isExporting
+                }
+                setBusy={setHistoryBusy}
+              />
+            )}
           {imported && (
             <section className="statistics-section">
+              <SeasonBar
+                seasons={seasons}
+                selection={seasonSelection}
+                onSelect={setSeasonSelection}
+                formatDate={formatDate}
+                locale={locale}
+              />
               <article className="recent-card">
                 <div className="card-heading">
                   <div>
@@ -829,7 +1058,7 @@ export function App() {
                       </tr>
                     </thead>
                     <tbody>
-                      {imported.preview.matches.slice(0, 100).map((match) => (
+                      {seasonMatches.slice(0, 100).map((match) => (
                         <tr key={match.replayId}>
                           <td>
                             <span className="primary-detail">
@@ -868,13 +1097,13 @@ export function App() {
                               }
                             >
                               {match.subjectSide ? `${match.subjectSide}P` : "?P"}
-                            </span>
+                            </span>{" "}
                             <strong className="character-detail">
                               {getCharacterName(match.subject, locale)}
-                            </strong>
+                            </strong>{" "}
                             <small className="input-detail">
                               {getInputType(match.subject.battle_input_type)}
-                            </small>
+                            </small>{" "}
                             <small className="secondary-detail rating-detail">
                               {formatRating(match.subject)}
                             </small>
@@ -882,18 +1111,18 @@ export function App() {
                           <td>
                             <strong className="character-detail">
                               {getCharacterName(match.opponent, locale)}
-                            </strong>
+                            </strong>{" "}
                             <small className="input-detail">
                               {getInputType(match.opponent.battle_input_type)}
-                            </small>
+                            </small>{" "}
                             <small className="secondary-detail rating-detail">
                               {formatRating(match.opponent)}
-                            </small>
+                            </small>{" "}
                             {match.opponent.player.fighter_id && (
                               <small className="secondary-detail opponent-identity">
                                 {match.opponent.player.fighter_id}
                               </small>
-                            )}
+                            )}{" "}
                             {match.opponentPeak && (
                               <small
                                 className="secondary-detail opponent-identity"
@@ -930,11 +1159,19 @@ export function App() {
                     <h2>{t("recordTitle")}</h2>
                   </div>
                   <div className="analysis-scope">
-                    <strong>{t(hasActiveFilters ? "filteredScope" : "allTime")}</strong>
+                    <strong>
+                      {t(
+                        hasActiveFilters
+                          ? "filteredScope"
+                          : seasonPeriod.from !== undefined || seasonPeriod.to !== undefined
+                            ? "seasonScope"
+                            : "allTime",
+                      )}
+                    </strong>
                     <span>
                       {t("showingMatches", {
                         shown: filteredMatches.length,
-                        total: imported.preview.uniqueMatchCount,
+                        total: seasonMatches.length,
                       })}
                     </span>
                   </div>
@@ -1006,7 +1243,7 @@ export function App() {
                         .sort((a, b) => compareCharacterSlugs(a.characterSlug, b.characterSlug))
                         .filter((r) => r.characterId !== null)
                         .map((r) => {
-                          const sample = imported.preview.matches.find(
+                          const sample = seasonMatches.find(
                             (m) =>
                               (m.subject.playing_character_id ?? m.subject.character_id) ===
                               r.characterId,
@@ -1092,9 +1329,9 @@ export function App() {
                 <div className="analysis-trends">
                   <RatingChart
                     matches={filteredMatches}
-                    allMatches={imported.preview.matches}
+                    allMatches={seasonMatches}
                     currentRatings={storedManifest?.currentRatings ?? null}
-                    allowCurrent={!toDate && !actId && !battleVersion}
+                    allowCurrent={!toDate && !actId && !battleVersion && isOpenEnded(seasonPeriod)}
                     locale={locale}
                     labels={{
                       title: t("ratingChartTitle"),
@@ -1147,7 +1384,8 @@ export function App() {
                     db={firebaseRuntime.services.db}
                     userCode={INITIAL_USER_CODE}
                     locale={locale}
-                    matches={imported.preview.matches}
+                    matches={seasonMatches}
+                    period={seasonPeriod}
                     leadersSyncId={storedManifest?.rankingLeaders?.syncId}
                   />
                 )}

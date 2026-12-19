@@ -5,8 +5,13 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing";
+import { deleteApp, initializeApp } from "firebase/app";
 import { deleteDoc, doc, getDoc, setDoc } from "firebase/firestore";
-import { afterAll, afterEach, beforeAll, describe, it } from "vitest";
+import * as lite from "firebase/firestore/lite";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { sample } from "../src/domain/buckler/mrHistory";
+import { createFirestoreRestorePort } from "../src/firebase/firestoreRestorePort";
+import { loadHistory, saveHistory } from "../src/firebase/mrHistory";
 
 const PROJECT_ID = "demo-sf6-battlegraph";
 let environment: RulesTestEnvironment;
@@ -129,4 +134,43 @@ describe("Firestore security rules", () => {
       ),
     );
   });
+});
+
+it("updates only MR documents and protects newer history during restore", async () => {
+  await seed("private");
+  const app = initializeApp({ projectId: PROJECT_ID }, "history-rules");
+  try {
+    const db = lite.getFirestore(app);
+    const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST ?? "127.0.0.1:8080").split(":");
+    lite.connectFirestoreEmulator(db, host, Number(port), { mockUserToken: { sub: "admin-user" } });
+    const task = { opponent: 200, act: 13, metric: "peak" } as const;
+    const raw = JSON.stringify({
+      response: {
+        character_league_infos: [
+          { character_id: 3, character_name: "C", league_info: { master_rating: 1532 } },
+        ],
+      },
+    });
+    const record = sample(task, 14, "2026-11-03T00:00:00.000Z", raw);
+    await saveHistory(db, 100, [
+      record,
+      sample({ ...task, metric: "latest" }, 14, record.fetchedAt, raw),
+    ]);
+    const path = "players/100/opponentMrActs/200_13_peak";
+    await createFirestoreRestorePort(db).commit([
+      { path, data: sample(task, 13, "2026-10-03T00:00:00.000Z", raw) },
+    ]);
+    const results = await loadHistory(db, 100, [200]);
+    expect(results).toHaveLength(2);
+    expect(results).toContainEqual(record);
+    expect((await lite.getDoc(lite.doc(db, "players/100/matches/REPLAY1"))).data()).toEqual({
+      replayId: "REPLAY1",
+    });
+    await assertFails(getDoc(doc(environment.unauthenticatedContext().firestore(), path)));
+    await assertFails(
+      setDoc(doc(environment.authenticatedContext("other").firestore(), path), record),
+    );
+  } finally {
+    await deleteApp(app);
+  }
 });

@@ -44,23 +44,24 @@ export function DailyTrend({
             ariaLabel={ja ? "日別の勝率と対戦数" : "Daily win rate and matches"}
             matchUnit={ja ? "戦" : "g"}
             lowSampleThreshold={5}
-            minColumnWidth={36}
+            minColumnWidth={44}
             columns={recent.map((record) => {
               const label = day.format(new Date(`${record.date}T00:00:00+09:00`));
               const other = record.draws + record.unknown;
               const change = ratingChanges.get(record.date);
+              // Once a day has an MR change, its LP change is no longer informative.
               const changes = (
-                [
-                  ["LP", change?.leaguePoint],
-                  ["MR", change?.masterRating],
-                ] as const
+                change?.masterRating !== undefined
+                  ? ([["MR", change.masterRating]] as const)
+                  : ([["LP", change?.leaguePoint]] as const)
               ).filter((entry): entry is readonly ["LP" | "MR", number] => entry[1] !== undefined);
               return {
                 note: changes.length ? (
                   <span className="rate-column-change">
                     {changes.map(([kind, value]) => (
                       <em key={kind} className={value >= 0 ? "positive" : "negative"}>
-                        {kind} {signed(value)}
+                        <span>{kind}</span>
+                        <span>{signed(value)}</span>
                       </em>
                     ))}
                   </span>
@@ -74,8 +75,8 @@ export function DailyTrend({
           />
           <small className="ui-note">
             {ja
-              ? "薄色：勝敗判明5戦未満 · LP/MR：ランクマッチで同キャラの前試合からの推定増減"
-              : "Muted: fewer than 5 decided games · LP/MR: estimated change from the previous ranked match of the same character"}
+              ? "薄色：勝敗判明5戦未満 · LP/MR：ランクマッチで同キャラの前試合からの推定増減（MR がある日は MR のみ）"
+              : "Muted: fewer than 5 decided games · LP/MR: estimated change from the previous ranked match of the same character (MR only on days with MR)"}
           </small>
         </>
       )}

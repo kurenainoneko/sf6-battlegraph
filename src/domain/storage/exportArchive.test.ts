@@ -28,6 +28,10 @@ describe("exportFirestoreArchive", () => {
         path: "players/100/manifests/matches",
         data: { totalMatches: 1 },
       },
+      "players/100/settings/seasons": {
+        path: "players/100/settings/seasons",
+        data: { seasons: [], schemaVersion: 1 },
+      },
     };
     const port: ArchiveReadPort = {
       getDocument: async (path) => roots[path] ?? null,
@@ -41,7 +45,7 @@ describe("exportFirestoreArchive", () => {
       format: "sf6-battlegraph.firestore-archive",
       version: 1,
       userCode: 100,
-      documentCount: 10,
+      documentCount: 11,
     });
     expect(archive.documents.map((document) => document.path)).toContain(
       "players/100/snapshots/S1/pages/P1/parts/0001",

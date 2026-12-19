@@ -1,5 +1,7 @@
 import { doc, type Firestore, Timestamp, writeBatch } from "firebase/firestore/lite";
+import { readSample, type Sample } from "../domain/buckler/mrHistory";
 import type { RestoreWritePort } from "../domain/storage/restoreArchive";
+import { saveHistory } from "./mrHistory";
 
 export function reviveFirestoreData(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(reviveFirestoreData);
@@ -23,11 +25,22 @@ export function createFirestoreRestorePort(db: Firestore): RestoreWritePort {
   return {
     async commit(writes) {
       const batch = writeBatch(db);
-      for (const write of writes)
+      const histories = new Map<number, Sample[]>();
+      for (const write of writes) {
+        const [, owner, kind, id] = write.path.split("/");
+        if (kind === "opponentMrActs") {
+          const records = histories.get(Number(owner)) ?? [];
+          records.push(readSample(id, write.data));
+          histories.set(Number(owner), records);
+          continue;
+        }
         batch.set(doc(db, write.path), reviveFirestoreData(write.data) as Record<string, unknown>, {
           merge: true,
         });
-      await batch.commit();
+      }
+      for (const [owner, records] of histories) await saveHistory(db, owner, records);
+      if (!histories.size || writes.some((w) => w.path.split("/")[2] !== "opponentMrActs"))
+        await batch.commit();
     },
   };
 }
