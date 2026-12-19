@@ -30,6 +30,7 @@ export function requestHistory(owner: number, current: number, tasks: Task[]) {
   hash.set(historyParam, JSON.stringify(job));
   url.hash = hash.toString();
   return new Promise<Result>((resolve, reject) => {
+    let needsLogin = false;
     function finish() {
       window.removeEventListener("message", receive);
       window.clearTimeout(timer);
@@ -37,6 +38,7 @@ export function requestHistory(owner: number, current: number, tasks: Task[]) {
     function receive(e: MessageEvent) {
       if (e.origin !== window.location.origin || e.source !== window) return;
       const status = readCollectorStatusMessage(e.origin, e.data, window.location.origin);
+      if (status?.status === "authentication-required") needsLogin = true;
       if (status?.status === "error") {
         finish();
         reject(Error(status.message));
@@ -58,7 +60,8 @@ export function requestHistory(owner: number, current: number, tasks: Task[]) {
     }
     const timer = window.setTimeout(() => {
       finish();
-      reject(Error("Buckler timeout"));
+      if (needsLogin) reject(Error("Buckler login required"));
+      else resolve({ token: job.token, owner, records: [], error: "Timeout" });
     }, 150000);
     window.addEventListener("message", receive);
     window.postMessage(createCollectorStartMessage(url.toString()), window.location.origin);

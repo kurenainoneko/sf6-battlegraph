@@ -1,5 +1,5 @@
 import type { Firestore } from "firebase/firestore/lite";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   keyOf,
   limit,
@@ -13,6 +13,7 @@ import type { NormalizedMatch } from "../domain/buckler/types";
 import { extractObservedPeaks } from "../domain/storage/historyImport";
 import { loadHistory, saveHistory } from "../firebase/mrHistory";
 import { useI18n } from "../i18n/useI18n";
+import { backfillHistory, pageSize } from "./backfillHistory";
 import { requestHistory } from "./requestHistory";
 
 interface Props {
@@ -25,7 +26,7 @@ interface Props {
   busy: boolean;
   setBusy: (value: boolean) => void;
 }
-const pageSize = 5;
+
 export function MrHistory({ db, owner, current, matches, admin, ready, busy, setBusy }: Props) {
   const { locale } = useI18n();
   const ja = locale === "ja";
@@ -34,6 +35,13 @@ export function MrHistory({ db, owner, current, matches, admin, ready, busy, set
   const [message, setMessage] = useState("");
   const [attempts, setAttempts] = useState(new Map<string, number>());
   const [running, setRunning] = useState(false);
+  const controller = useRef<AbortController | null>(null);
+  const [auto, setAuto] = useState<"idle" | "active" | "stopping" | "paused">("idle");
+  const [progress, setProgress] = useState("");
+  useEffect(() => {
+    if (!admin || !ready || !current) controller.current?.abort();
+    return () => controller.current?.abort();
+  }, [admin, ready, current]);
   const opponents = useMemo(() => {
     const people = new Map<number, { name: string; chars: Map<number, string> }>();
     for (const { opponent: o } of [...matches].sort((a, b) => b.playedAtEpoch - a.playedAtEpoch)) {
@@ -175,6 +183,74 @@ export function MrHistory({ db, owner, current, matches, admin, ready, busy, set
       setBusy(false);
     }
   }
+  async function runAll() {
+    if (!admin || busy || !ready || !cache || !current || controller.current) return;
+    const count = opponents.size * pending(ids.slice(0, 1), current, []).length;
+    if (
+      !window.confirm(
+        ja
+          ? `全${opponents.size}人のMR履歴（最大${count}件）のうち未取得・更新対象だけをBucklerから取得し、Firestoreに保存します。通信失敗時は最大2回再試行します。公開設定では履歴も公開されます。完了までタブを開いてください。開始しますか？`
+          : `Fetch missing or stale history for all ${opponents.size} opponents (up to ${count} entries, plus up to two retries per batch) and save to Firestore? History is public in public mode. Keep this tab open.`,
+      )
+    )
+      return;
+    const control = new AbortController();
+    controller.current = control;
+    setAuto("active");
+    setBusy(true);
+    setRunning(true);
+    setMessage("");
+    let completed = false;
+    try {
+      await backfillHistory({
+        opponents: [...opponents.keys()],
+        current,
+        signal: control.signal,
+        load: (group) => loadHistory(db, owner, group),
+        request: (tasks) => requestHistory(owner, current, tasks),
+        save: (records) => saveHistory(db, owner, records),
+        progress: (index, done, total, retry) =>
+          setProgress(
+            ja
+              ? `全ページ補完中　${index}/${Math.ceil(opponents.size / pageSize)}ページ・取得済み含む ${done}/${total}件${retry ? `・再試行 ${retry}/2` : ""}`
+              : `Page ${index}/${Math.ceil(opponents.size / pageSize)} · ${done}/${total} including cached${retry ? ` · Retry ${retry}/2` : ""}`,
+          ),
+      });
+      completed = !control.signal.aborted;
+      setMessage(
+        completed
+          ? ja
+            ? "全ページの補完が完了しました"
+            : "All pages complete"
+          : ja
+            ? "一時停止中。保存済みの分は再開時にスキップします。"
+            : "Paused. Saved entries will be skipped on resume.",
+      );
+    } catch (error) {
+      setMessage(
+        (ja
+          ? "自動補完を停止しました。原因を確認して再開してください。 "
+          : "Stopped. Check the error before resuming. ") +
+          (error instanceof Error ? error.message : ""),
+      );
+    } finally {
+      try {
+        setCache(await loadHistory(db, owner, ids));
+      } catch {
+        setCache(null);
+        setMessage(
+          ja
+            ? "履歴を再読み込みできません。開き直してください。"
+            : "Reload failed. Reopen to retry.",
+        );
+      }
+      controller.current = null;
+      setAuto(completed ? "idle" : "paused");
+      setProgress("");
+      setRunning(false);
+      setBusy(false);
+    }
+  }
   if (!opponents.size) return null;
   const show = (v: number | null | undefined) =>
     v === undefined ? (ja ? "未取得" : "Missing") : v === null ? (ja ? "記録なし" : "No MR") : v;
@@ -228,6 +304,41 @@ export function MrHistory({ db, owner, current, matches, admin, ready, busy, set
                 {fetchLabel()}
               </button>
             )}
+            {admin &&
+              (auto === "active" || auto === "stopping" ? (
+                <button
+                  type="button"
+                  className="auth-button"
+                  disabled={auto === "stopping"}
+                  onClick={() => {
+                    controller.current?.abort();
+                    setAuto("stopping");
+                  }}
+                >
+                  {auto === "stopping"
+                    ? ja
+                      ? "処理中の分を保存して停止します…"
+                      : "Pausing after this batch…"
+                    : ja
+                      ? "一時停止"
+                      : "Pause"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="auth-button"
+                  disabled={!current || !ready || busy || !cache}
+                  onClick={() => void runAll()}
+                >
+                  {auto === "paused"
+                    ? ja
+                      ? "全ページの補完を再開"
+                      : "Resume all pages"
+                    : ja
+                      ? "全ページを自動補完"
+                      : "Fetch all pages"}
+                </button>
+              ))}
           </div>
           {admin && (
             <details>
@@ -252,7 +363,9 @@ export function MrHistory({ db, owner, current, matches, admin, ready, busy, set
               />
             </details>
           )}
-          <p role="status">{message || (!cache ? (ja ? "読み込み中…" : "Loading…") : "")}</p>
+          <p role="status">
+            {progress || message || (!cache ? (ja ? "読み込み中…" : "Loading…") : "")}
+          </p>
           {cache &&
             ids.map((id) => {
               const person = opponents.get(id);
