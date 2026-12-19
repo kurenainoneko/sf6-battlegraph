@@ -261,3 +261,7 @@ Bucklerプロフィールの`character_win_rates_by_rival_character`は使用キ
 ## 2026-12-19 相手MRの取得範囲
 
 本人提供のAct 13の通信と画面で、キンバリーの最高1532がmaster_rating_info、直近1514がleagueinfoに一致した。どちらもtargetSeasonId 13、peak false。後者のPOST先は /6/buckler/api/profile/play/act/leagueinfo。peak trueの意味、直近と終了時確定値の同一性、他人や古いActの対応範囲は未検証。is_played が true でもMRが0の例がある。未参加判定や終了時MRへの転記は行わない。最新の通常同期が観測したActに従い、取得種別ごとにキャッシュする。
+
+### 最高MRの対象はAct 11以降
+
+[2025年12月16日の更新内容の転載](https://www.perfectly-nintendo.com/street-fighter-6-switch-2-all-the-updates/) に従い、Act 1〜10の最高MRは機能導入前として補完・最高値集計から除外する。旧バックアップと保存済み応答の読み取りは維持する。直近MRは全Actから独立して集計する。実機で相手1人についてAct 1〜14の28要求が再試行込みで成功し、Act 4〜7では直近のみ正の値があった。Act 14時点の新規補完は直近14件と最高4件。1回の上限28件は複数人に共通。

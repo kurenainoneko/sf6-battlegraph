@@ -10,6 +10,8 @@ export type Sample = Task & {
   schema: 1;
 };
 export const limit = 28;
+// Legacy archives may contain earlier peak responses. Keep them readable.
+export const supportsPeak = (act: number) => act >= 11;
 export const keyOf = (t: Task) => [t.opponent, t.act, t.metric].join("_");
 export const validId = (id: number) => Number.isSafeInteger(id) && id > 0;
 export function validTask(t: Task) {
@@ -87,6 +89,7 @@ export function pending(opponents: number[], current: number, cache: Sample[], n
   for (let act = current; act >= 1; act--) {
     for (const opponent of unique) {
       for (const metric of ["peak", "latest"] as const) {
+        if (metric === "peak" && !supportsPeak(act)) continue;
         const t = { opponent, act, metric };
         const saved = byKey.get(keyOf(t));
         if (
@@ -102,19 +105,27 @@ export function pending(opponents: number[], current: number, cache: Sample[], n
   return tasks;
 }
 export function summarize(samples: Sample[], opponent: number) {
-  const peaks = new Map<number, { id: number; name: string; mr: number; act: number }>();
+  type Value = { id: number; name: string; mr: number; act: number };
+  const peaks = new Map<number, Value>();
+  let bestLatest: Value | undefined;
   const acts = new Map<
     number,
     Map<number, { name: string; peak?: number | null; latest?: number | null }>
   >();
   for (const s of samples) {
-    if (s.opponent !== opponent) continue;
+    if (s.opponent !== opponent || (s.metric === "peak" && !supportsPeak(s.act))) continue;
     const chars =
       acts.get(s.act) ??
       new Map<number, { name: string; peak?: number | null; latest?: number | null }>();
     acts.set(s.act, chars);
     for (const { id, name, mr } of ratings(s.raw, s)) {
       chars.set(id, { ...chars.get(id), name, [s.metric]: mr });
+      if (
+        s.metric === "latest" &&
+        mr !== null &&
+        (!bestLatest || mr > bestLatest.mr || (mr === bestLatest.mr && s.act > bestLatest.act))
+      )
+        bestLatest = { id, name, mr, act: s.act };
       const prev = peaks.get(id);
       if (
         s.metric === "peak" &&
@@ -127,6 +138,7 @@ export function summarize(samples: Sample[], opponent: number) {
   return {
     acts,
     peaks,
+    bestLatest,
     best: [...peaks.values()].sort((a, b) => b.mr - a.mr || b.act - a.act || a.id - b.id)[0],
   };
 }

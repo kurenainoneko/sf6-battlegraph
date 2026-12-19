@@ -33,6 +33,26 @@ const raw = (values: number[]) =>
 const saved = sample(peak, 14, time, raw([1532, 1600, 0]));
 const pause = async () => {};
 describe("opponent MR history", () => {
+  it("requests latest for all Acts and peak only from Act 11", async () => {
+    const tasks = pending([200], 14, []);
+    expect(tasks).toHaveLength(18);
+    expect(tasks.filter((t) => t.metric === "peak").map((t) => t.act)).toEqual([14, 13, 12, 11]);
+    expect(pending([200], 10, []).every((t) => t.metric === "latest")).toBe(true);
+    const fetcher = vi.fn(async () => new Response(raw([0])));
+    const result = await collectHistory({ ...job, tasks }, 100, "ja-jp", fetcher, pause);
+    expect(fetcher).toHaveBeenCalledTimes(18);
+    expect(pending([200], 14, result.records)).toEqual([]);
+    expect(pending([200], 14, result.records.slice(0, -1))).toEqual([{ ...latest, act: 1 }]);
+  });
+  it("keeps legacy data readable without mixing early values into peak MR", () => {
+    const legacy = sample({ ...peak, act: 10 }, 14, time, raw([2000]));
+    const old = sample({ ...latest, act: 10 }, 14, time, raw([1800]));
+    const data = summarize([readSample(keyOf(legacy), legacy), old, saved], 200);
+    expect(data.best?.mr).toBe(1600);
+    expect(data.bestLatest).toMatchObject({ mr: 1800, act: 10 });
+    expect(data.acts.get(10)?.get(1)?.peak).toBeUndefined();
+    expect(summarize([old], 200).best).toBeUndefined();
+  });
   it("uses independent endpoints with the same Act and peak flag", async () => {
     const fetcher = vi.fn(
       async (url: RequestInfo | URL, _init?: RequestInit) =>
@@ -92,7 +112,7 @@ describe("opponent MR history", () => {
   });
   it("skips closed records, rechecks after rollover and expires current records", () => {
     const observed = sample(peak, 13, time, saved.raw);
-    expect(pending([200, 200], 13, [observed], Date.parse(time))).toHaveLength(25);
+    expect(pending([200, 200], 13, [observed], Date.parse(time))).toHaveLength(15);
     expect(pending([200], 13, [observed], Date.parse(time) + 86400000)).toContainEqual(peak);
     expect(pending([200], 14, [observed])).toContainEqual(peak);
     expect(pending([200], 14, [saved])).not.toContainEqual(peak);

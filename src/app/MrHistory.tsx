@@ -6,6 +6,7 @@ import {
   pending,
   type Sample,
   summarize,
+  supportsPeak,
   validId,
 } from "../domain/buckler/mrHistory";
 import type { NormalizedMatch } from "../domain/buckler/types";
@@ -192,8 +193,8 @@ export function MrHistory({ db, owner, current, matches, admin, ready, busy, set
         <>
           <p>
             {ja
-              ? "全期間の対戦相手を新着順に表示。最高は取得済みの範囲です。直近はACT終了時の確定値とは限りません。"
-              : "All opponents, newest first. Peaks cover fetched Acts only. Latest MR may differ from final MR."}
+              ? "全期間の対戦相手を新着順に表示。最高MRはACT11以降の取得分が対象です。直近はACT終了時の確定値とは限りません。"
+              : "All opponents, newest first. Peaks cover fetched Acts from Act 11 onward. Latest MR may differ from final MR."}
           </p>
           <div className="mr-controls">
             <button
@@ -255,7 +256,7 @@ export function MrHistory({ db, owner, current, matches, admin, ready, busy, set
           {cache &&
             ids.map((id) => {
               const person = opponents.get(id);
-              const { acts, best, peaks } = summarize(cache, id);
+              const { acts, best, peaks, bestLatest } = summarize(cache, id);
               return (
                 <details key={id}>
                   <summary>
@@ -269,6 +270,12 @@ export function MrHistory({ db, owner, current, matches, admin, ready, busy, set
                       })
                       .join(" / ")}
                   </summary>
+                  {bestLatest && (
+                    <p>
+                      {ja ? "直近MRの最大値" : "Highest latest MR"} {bestLatest.mr} (
+                      {bestLatest.name} · Act {bestLatest.act})
+                    </p>
+                  )}
                   {!acts.size ? (
                     <p>{ja ? "保存済みの履歴なし" : "No saved history"}</p>
                   ) : (
@@ -292,7 +299,13 @@ export function MrHistory({ db, owner, current, matches, admin, ready, busy, set
                               <tr key={`${act}_${char}`}>
                                 <td>{act}</td>
                                 <td>{v.name}</td>
-                                <td>{show(v.peak)}</td>
+                                <td>
+                                  {supportsPeak(act)
+                                    ? show(v.peak)
+                                    : ja
+                                      ? "機能導入前"
+                                      : "Not yet supported"}
+                                </td>
                                 <td>{show(v.latest)}</td>
                               </tr>
                             ));

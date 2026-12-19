@@ -1,4 +1,11 @@
-import { keyOf, preferIncoming, type Sample, sample, validId } from "../buckler/mrHistory";
+import {
+  keyOf,
+  preferIncoming,
+  type Sample,
+  sample,
+  supportsPeak,
+  validId,
+} from "../buckler/mrHistory";
 import { validateFirestoreArchive } from "./validateArchive";
 
 // A historical sync observed a then-current Act. Never mark these as closed samples.
@@ -24,7 +31,8 @@ export function extractObservedPeaks(value: unknown, owner: number, opponents: S
       continue;
     const opponent = Number(data.opponentUserCode);
     const act = Number(data.actId);
-    if (!validId(opponent) || !opponents.has(opponent) || opponent === owner) continue;
+    if (!supportsPeak(act) || !validId(opponent) || !opponents.has(opponent) || opponent === owner)
+      continue;
     try {
       const raw =
         data.storage === "parts"
